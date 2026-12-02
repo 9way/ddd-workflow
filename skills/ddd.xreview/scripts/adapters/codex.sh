@@ -32,6 +32,20 @@ prompt_file="${1:?Usage: codex.sh <prompt-file> <model> <final-out-file>}"
 model="${2:?Usage: codex.sh <prompt-file> <model> <final-out-file>}"
 final_out="${3:?Usage: codex.sh <prompt-file> <model> <final-out-file>}"
 
+# --- model / effort split ------------------------------------------------------
+# Specs like `codex:gpt-6-astra-low` carry reasoning effort as a suffix, but
+# codex rejects the combined id ("model is not supported"); the model is
+# `gpt-6-astra` and effort goes through `-c model_reasoning_effort=`. Mirrors
+# agy.sh. `-max` is deliberately NOT stripped: real model ids end in it
+# (e.g. gpt-5.1-codex-max). No suffix → codex's own configured effort applies.
+effort_args=()
+case "$model" in
+  *-minimal|*-low|*-medium|*-high|*-xhigh)
+    effort_args=(-c "model_reasoning_effort=${model##*-}")
+    model="${model%-*}"
+    ;;
+esac
+
 if [[ ! -f "$prompt_file" ]]; then
   echo "XREVIEW_ERROR: prompt file not found: $prompt_file" >&2
   exit 1
@@ -226,6 +240,7 @@ fi
   --sandbox read-only \
   --ephemeral \
   --model "$model" \
+  ${effort_args[@]+"${effort_args[@]}"} \
   -o "$final_out" \
   - < "$effective_prompt_file"
 rc=$?
