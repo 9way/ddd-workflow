@@ -48,6 +48,44 @@ if [[ ! -f "$prompt_file" ]]; then
   exit 1
 fi
 
+# --- Windows (Git Bash) → WSL bridge -----------------------------------------
+# Windows has no bwrap equivalent, so running a Windows-native agy would mean
+# dropping the write boundary (forbidden, AC12). Instead re-run THIS script
+# inside WSL, where bwrap + a Linux agy provide the same ro-bind boundary.
+# Paths cross via WSLENV's /p flag (Windows path -> /mnt/... by WSL interop);
+# args travel as env vars to avoid a second layer of shell quoting.
+# XR_AGY_IN_WSL guards recursion: WSL interop also puts wsl.exe on PATH.
+# Caveat: the orchestrator's timeout kills wsl.exe on the Windows side; WSL
+# does not guarantee signal propagation, so on a hard timeout agy may linger
+# briefly inside WSL (bwrap --die-with-parent usually reaps it). ADR-6 forbids
+# a second timeout layer here.
+if [[ -z "${XR_AGY_IN_WSL:-}" ]] && ! command -v bwrap >/dev/null 2>&1 \
+    && command -v wsl.exe >/dev/null 2>&1 && command -v cygpath >/dev/null 2>&1; then
+  : > "$final_out"
+  repo_dir="$(git -C "$(pwd -P)" rev-parse --show-toplevel 2>/dev/null)" || repo_dir="$(pwd -P)"
+  XR_PROMPT="$(cygpath -w "$prompt_file")"
+  XR_FINAL="$(cygpath -w "$final_out")"
+  XR_REPO="$(cygpath -w "$repo_dir")"
+  XR_SRC="$(cygpath -w "${BASH_SOURCE[0]}")"
+  XR_MODEL="$model"
+  XR_AGY_IN_WSL=1
+  export XR_PROMPT XR_FINAL XR_REPO XR_SRC XR_MODEL XR_AGY_IN_WSL
+  export WSLENV="XR_PROMPT/p:XR_FINAL/p:XR_REPO/p:XR_SRC/p:XR_MODEL:XR_AGY_IN_WSL${WSLENV:+:$WSLENV}"
+  # Copy into the WSL filesystem with CRLF stripped so a Windows-line-ending
+  # checkout cannot break the script, then run it with the repo as cwd.
+  wsl.exe -e bash -lc '
+    set -u
+    dest="$HOME/.cache/ddd-xreview/agy.sh"
+    mkdir -p "$(dirname "$dest")" || exit 1
+    sed "s/\r$//" "$XR_SRC" > "$dest" || exit 1
+    cd "$XR_REPO" || { echo "XREVIEW_ERROR: agy WSL bridge cannot cd to $XR_REPO" >&2; exit 1; }
+    exec bash "$dest" "$XR_PROMPT" "$XR_MODEL" "$XR_FINAL"
+  ' < /dev/null
+  rc=$?
+  [[ $rc -ne 0 ]] && echo "XREVIEW_ERROR: agy WSL bridge exited with code $rc (model: $model)" >&2
+  exit "$rc"
+fi
+
 cli_path="$(command -v agy 2>/dev/null)" || true
 if [[ -z "$cli_path" ]]; then
   echo "XREVIEW_ERROR: cli not found: agy (install it first)" >&2

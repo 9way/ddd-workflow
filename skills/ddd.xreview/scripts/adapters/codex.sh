@@ -83,7 +83,9 @@ extract_via_python() {
   # can surface the real error instead of silently swallowing it (Finding 2).
   # The python script also prints `EXTRACTOR=tomllib` or `EXTRACTOR=tomli` to
   # stderr on success so the adapter can log which path was taken.
-  python3 -c '
+  # Force UTF-8: Windows Python defaults to the ANSI codepage (e.g. cp950) and
+  # chokes on CJK in developer_instructions.
+  PYTHONUTF8=1 PYTHONIOENCODING=utf-8 python3 -c '
 import sys
 extractor = None
 try:

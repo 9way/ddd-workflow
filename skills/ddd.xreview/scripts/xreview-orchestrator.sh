@@ -87,16 +87,27 @@ slug_of() {
   echo "$1" | tr ':/' '__'
 }
 
+# Git Bash (MSYS) maps /tmp to a private mount that Windows-native callers
+# (the coordinator's file tools reading event paths) cannot resolve; emit the
+# mixed-form Windows path (G:/Temp) there instead. Unchanged on Linux/macOS.
+xreview_tmp_dir() {
+  if command -v cygpath >/dev/null 2>&1; then
+    cygpath -m /tmp
+  else
+    printf '/tmp\n'
+  fi
+}
+
 xreview_log_path() {
   local run_id="$1"
   local spec="$2"
-  printf '/tmp/xreview-%s-%s.log\n' "$run_id" "$(slug_of "$spec")"
+  printf '%s/xreview-%s-%s.log\n' "$(xreview_tmp_dir)" "$run_id" "$(slug_of "$spec")"
 }
 
 xreview_final_path() {
   local run_id="$1"
   local spec="$2"
-  printf '/tmp/xreview-%s-%s.final.txt\n' "$run_id" "$(slug_of "$spec")"
+  printf '%s/xreview-%s-%s.final.txt\n' "$(xreview_tmp_dir)" "$run_id" "$(slug_of "$spec")"
 }
 
 xreview_status_path_from_log() {
@@ -533,6 +544,17 @@ EOF
   valid_specs+=("$spec")
 done
 
+# Git Bash (MSYS) ships no setsid. Without this fallback the spawn fails with
+# "command not found", no reviewer runs, and the stream still reports ALL_DONE.
+# The fallback loses process-group isolation: cleanup degrades to per-PID kill
+# (ps -o pgid is unavailable there too) and the timeout orphan sweep is a no-op.
+if command -v setsid >/dev/null 2>&1; then
+  xr_spawn=(setsid)
+else
+  xr_spawn=()
+  echo "XREVIEW_WARN: setsid not found; reviewers run without process-group isolation" >&2
+fi
+
 # Dispatch only valid specs. If all specs were invalid, valid_specs is empty
 # and this loop is a no-op — main flow falls through to ALL_DONE / exit 0.
 for spec in "${valid_specs[@]:-}"; do
@@ -547,7 +569,7 @@ for spec in "${valid_specs[@]:-}"; do
   # and process group (the child PID becomes the PGID leader). We pass args
   # positionally to avoid quoting/escaping issues with the outer script's
   # variables. Single-quote the inline body so nothing expands prematurely.
-  setsid bash -c '
+  ${xr_spawn[@]+"${xr_spawn[@]}"} bash -c '
     spec="$1"
     prompt_file="$2"
     adapter_dir="$3"
