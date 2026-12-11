@@ -33,6 +33,17 @@ description: >
   - **Spec**：規格符合度、任務完成度、scope drift、測試對應、SSOT 同步
   - **Code**：correctness、資料安全、failure mode、相容性、DRY 風險、可觀測性
   - **Security**：auth、trust boundary、injection、secrets、data exposure、abuse、supply chain
+- **Reviewer 編組與 lens 分派**：兩位 reviewer 各看互補的 lens，避免兩份報告高度重複。預設值以 `~/.config/ddd-workflow/xreview.json` 的 `reviewers` 為準。
+
+  | Reviewer | 預設模型 | 負責 lens |
+  |---|---|---|
+  | Spec 守門員 | `agy:gemini-4-neon-high` | Docs、Spec |
+  | Bug 獵人 | `codex:gpt-6-astra-low` | Code、Security |
+
+  - 只有文件變更時，兩位都只跑 Docs Lens。
+  - 無 spec 可對照時（上方第 4 種情況），兩位都跑 Code、Security，並標記無法驗證規格一致性。
+  - **反作者輪值**：reviewer 不得與受審變更的作者同廠牌。作者是 Claude 時用上表；作者是 Codex／GPT 時，Bug 獵人改用全新 context 的 `claude:claude-opus-5-5`；作者是 Gemini 時，Spec 守門員改用 `claude:claude-opus-5-5`。作者廠牌從 `works.md` 的派工紀錄判斷，查不到時用 Question Tool 詢問。
+  - 額度不足時的降級（例如 Neon 改 `agy:gemini-4-carbon-high`，再改 `agy:gemini-3.8-flash-high`）只換同廠牌模型，不換成作者的廠牌；同廠牌也不可用時，該路審查標記失敗並回報，不由 main agent 頂上。
 - **變更範圍**——依優先順序判斷，**勿硬套 `main`**：
   1. **使用者明確指定** → 直接採用（如「review changes from dev」→ `git diff dev...HEAD`）
   2. **使用者未指定** → 自動偵測上游：先查 tracking branch（`git rev-parse --abbrev-ref @{upstream}`），無則依序找 `dev`、`main`、`master`。偵測後用 Question Tool 確認：
@@ -44,7 +55,7 @@ description: >
 
 ### 2. 組 Prompt 暫存檔
 
-Reviewer prompt 只傳遞本次啟用的 lens 名稱；詳細 checklist 由 `ddd-reviewer` agent definition 自帶。
+Reviewer prompt 只傳遞本次啟用的 lens 名稱；詳細 checklist 由 `ddd-reviewer` agent definition 自帶。依第 1 步的分派，**每位 reviewer 各組一份 prompt 檔**，只列它負責的 lens；兩位 lens 相同時（只有文件變更、或無 spec）可共用一份。
 
 ```bash
 review_prompt_file=$(mktemp /tmp/xreview-XXXXXX.md) && cat > "$review_prompt_file" << 'XREVIEW_EOF'
@@ -86,6 +97,8 @@ Bash({
 XREVIEW_MODE=blocking bash <skill-dir>/scripts/xreview-orchestrator.sh <prompt-file>; rc=$?; rm -f <prompt-file>; exit "$rc"
 ```
 
+兩位 reviewer 的 lens 不同時，對每份 prompt 檔各跑一次 orchestrator，並用 `--models <該 reviewer 的 spec>` 指定模型（例如 `--models agy:gemini-4-neon-high <spec-prompt-file>` 與 `--models codex:gpt-6-astra-low <code-prompt-file>`）。兩次呼叫在同一輪平行發出，彼此看不到對方的報告。lens 相同時，省略 `--models`，直接用 config 的預設清單跑一次。
+
 模型覆蓋、短名、**單一 reviewer 冒煙測試**（驗證某 model／adapter 活著，不必組正式 review prompt）等用法見 `references/cli-reference.md`。
 
 ### 4. 收集並讀取結果
@@ -112,17 +125,16 @@ orchestrator 輸出 `RETURN <spec> <log> <final>` 和 `FAIL <spec> ...` 事件�
 ## Reviewer 組成
 | Reviewer | 模型 | 狀態 |
 |----------|------|------|
-| claude | claude-opus-4-7 | ✅ 完成 |
-| opencode | gpt-5.x | ✅ 完成 |
-| gemini | gemini-3-pro-preview | ❌ 失敗（timeout） |
+| agy（Spec 守門員） | gemini-4-neon-high | ✅ 完成 |
+| codex（Bug 獵人） | gpt-6-astra-low | ❌ 失敗（timeout） |
 
 ## 各 Reviewer 評估
 <每個有效 reviewer 一個 section，完整呈現 review 結果>
 
 ## 交叉比對
-| 問題 | claude | opencode | gemini | 共識 |
-|------|--------|----------|--------|------|
-| <問題摘要> | Critical/Important/未提及 | ... | ... | 一致/分歧 |
+| 問題 | agy | codex | 共識 |
+|------|-----|-------|------|
+| <問題摘要> | Critical/Important/未提及 | ... | 一致/分歧 |
 
 ## 共識問題
 <最值得優先處理>
@@ -147,6 +159,12 @@ orchestrator 輸出 `RETURN <spec> <log> <final>` 和 `FAIL <spec> ...` 事件�
 
 **原則**：驗證時讀實際程式碼，不靠 reviewer 描述；共識不等於正確，共識問題仍須驗證；低嚴重度直接帶過。
 
+**Blocking／Nitpick 分級**：驗證後，每個 finding 再分成兩級，只有 Blocking 會退回 developer：
+
+- **Blocking**：✅ 確認的 Critical／Important，且屬於違反 spec 或 AC、邏輯錯誤、安全風險、缺少測試其中之一。
+- **Nitpick**：命名、風格、抽象程度等品味問題，以及其餘低嚴重度 finding。只在報告列出，不退回修正，除非使用者主動要求。
+- reviewer 之間對同一處的意見互相衝突時（例如一方要抽象、一方說違反 YAGNI），通常代表 spec 沒寫清楚：coordinator 用 5 行內列出衝突點與各選項的代價，交使用者拍板，結論回填 spec，不交給第三個模型投票。
+
 **5.4 對話回報**
 
 完整報告直接回應到對話，不另寫 `xreview-<YYYYMMDD>.md`，也不串 Question Tool。使用者要修哪些項目、採用哪個方案，改由一般對話確認；不得在同一輪自動修改程式碼。
@@ -163,6 +181,8 @@ orchestrator 輸出 `RETURN <spec> <log> <final>` 和 `FAIL <spec> ...` 事件�
 ### 6. 修正銜接
 
 對步驟 5.3 標記為 ✅ 確認 或 ⚠️ 存疑 的每個 issue，在對話報告中附修法提案與建議優先序。使用者明確要求修正後，依 AGENTS.md「角色分工」路由；需要 `ddd-developer` 的 findings 與對應方向彙整後一次派發。
+
+**退回上限**：同一個 finding 退回 developer 修正最多 2 輪。第 2 輪修正後重審仍未解決時，停止退回，向使用者報告目前狀態、兩輪的修法與仍不成立的原因，由使用者決定接受、改 spec 或換做法。
 
 修正完成並驗收後，由 coordinator 在當前 sprint 的 `works.md` 追加紀錄，不需要獨立開檔（works.md 整體格式見 `/ddd.work`）：
 

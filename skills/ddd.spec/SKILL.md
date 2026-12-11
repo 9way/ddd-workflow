@@ -5,6 +5,7 @@ description: >
   需求已明確、可直接定義驗收條件時使用；需求模糊先走 /ddd.plan。
   Trigger: "write a spec", "define requirements", "draft acceptance criteria",
   "寫規格", "定義需求", "驗收條件", /ddd.spec。
+model: fable
 ---
 
 # ddd.spec — 規格制定

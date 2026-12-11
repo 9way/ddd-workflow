@@ -7,6 +7,7 @@ description: >
   Trigger: "plan a feature", "plan an extension", "clarify requirements",
   "brainstorm", "explore ideas", "from scratch", "greenfield",
   "規劃擴充", "規劃改動", "規劃功能", "釐清需求", "腦力激盪", "從頭開始", /ddd.plan。
+model: fable
 ---
 
 # ddd.plan — DDD Grill with Docs

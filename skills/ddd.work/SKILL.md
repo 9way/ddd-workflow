@@ -61,6 +61,15 @@ description: >
 
 ### 3. 派發 1..N
 
+- **Dev A（`ddd-developer`）模型**：預設 Sonnet（agent 定義 `model: sonnet`），不繼承 coordinator 的模型——coordinator 即使是 Fable，實作也不用 Fable。**卡關才升 Opus**：同一 task 驗收退回第 2 輪仍不過，或 worker 回報 `BLOCKED` 且原因是推理或設計難度（不是環境問題）時，改派 `model: "opus"` 並附前兩輪的 findings；在 works.md 記錄升級原因。
+- **Dev B（Codex）**：milestone 有 `🔀` 工作線時，**檔案範圍與其他線不重疊**的工作線可派給 Codex，其餘仍派 Dev A。派發方式：
+  1. 依下一點建立該線專屬分支與 worktree。
+  2. 照第 2 步的 worker prompt 模板寫成 prompt 檔。
+  3. 執行 `bash <skill-dir>/scripts/codex-dev.sh <worktree> <prompt-file> <report-file> [model]`，預設模型 `gpt-6-sol-medium`（簡單的線傳 `gpt-6-luna-low`；模型後綴 `-low`、`-medium`、`-high` 會轉成推理檔），背景執行、完成才讀報告。腳本只接受獨立 worktree（拒絕主 checkout），會套用 `ddd-developer` 角色指令，報告為空時回傳失敗。
+  4. 驗收方式與 Dev A 完全相同（第 4 步），coordinator 必須在該 worktree 親自重跑測試。
+  5. 腳本失敗、模型不可用或額度不足時，該線改派 Dev A（Sonnet），並在 works.md 記錄原因。
+  
+  Dev B 寫的工作線，works.md「作者」欄填 Codex 模型；`/ddd.xreview` 會依反作者輪值，改由 Claude Opus 擔任 Code／Security reviewer。
 - N>1 時，先為每條工作線自當前分支建立專屬分支，worktree 建在 `$PROJECT_ROOT/.worktree/<工作線分支名>/`（`.worktree` 加進 `.gitignore`；host 以 `Agent({ isolation: "worktree" })` 自建在 `.claude/worktree/*` 時視為可接受例外）——git 不允許同一分支同時 checkout 到兩個 worktree。worker 只在自己的 worktree 內工作，完成後以分支保留、由 coordinator 合併。host 不支援平行派發或 worktree 時，改 N=1 依序派發並明講。
 - 派發是例行下一步，不是決策點；只有派發計畫會改變 scope、或存在未決風險時，才用 Question Tool 確認。派發後在**同一輪的最終訊息**回報派發內容（哪些工作線、各自範圍）——工具呼叫前的中間文字使用者看不到，不做「先展示、再派發」的兩段式。
 - host 支援 worker 雙向溝通（如 team SendMessage）時，worker 對介面契約或預期值的提問是例行協作，即時回覆釘值；釘下的值同步回填 spec 的 AC 範例，維持 SSOT。釘值若等同新增或改變驗收條件、介面契約的實質決策，依 AGENTS.md「規格變更」暫停並請使用者決策。
@@ -112,6 +121,7 @@ Sprint works.md 的格式以本節為唯一真相來源，其他 skill 只引用
 
 ## Milestone N: <名稱>
 
+- **作者**：<實作的模型與角色，例如 Claude Opus 5.5（ddd-developer）；多條工作線時逐線列出。`/ddd.xreview` 依此做反作者輪值>
 - **技術決策**：<實作層面的選擇與理由>
 - **問題與解法**：<遇到的問題、根因、處理方式>
 - **測試結果**：<測試指令與結果摘要>

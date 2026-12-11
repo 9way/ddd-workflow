@@ -24,7 +24,7 @@ description: >
   </commentary>
   </example>
 
-model: inherit
+model: opus
 color: blue
 tools: ["Read", "Grep", "Glob", "Bash"]
 ---

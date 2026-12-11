@@ -34,7 +34,7 @@ description: >
   </commentary>
   </example>
 
-model: inherit
+model: sonnet
 color: green
 tools: ["Read", "Grep", "Glob", "Bash", "Write", "Edit", "SendMessage"]
 ---
